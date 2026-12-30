@@ -1,7 +1,7 @@
 import { Composer } from 'gramio';
 import { searchLinks } from '../tools/search-links';
-import { sendMessage } from '../services/telegram-api';
 import { messageSend } from '../tools/message-send';
+import { logError, safe } from '../tools/log';
 
 
 export const messages = new Composer({ name: 'messages' })
@@ -13,22 +13,18 @@ export const messages = new Composer({ name: 'messages' })
         if (!links)
             return;
 
-        await context.setReaction('👌');
+        await safe(() => context.setReaction('👌'));
 
+        let failed = false;
         for (const link of links) {
             try {
                 await messageSend(link, context.chat.id, context.id);
-                await context.clearReactions();
             }
             catch (e) {
-                const errorMsg = `[Messages] Media send error - ${String(e)}`;
-                console.error(errorMsg, 'Link:', link);
-                await sendMessage({
-                    chat_id: process.env.CHAT_LOG!,
-                    text: `🔴 Messages\n${errorMsg}\nUrl: ${link}`,
-                    link_preview_options: { is_disabled: true }
-                });
-                await context.setReaction('💔');
+                failed = true;
+                await logError('Messages', `Media send error - ${String(e)}\nUrl: ${link}`);
             }
         }
+
+        await safe(() => failed ? context.setReaction('💔') : context.clearReactions());
     });

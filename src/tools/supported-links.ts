@@ -1,18 +1,30 @@
-const base: RegExp[] = [
-    /(https?:\/\/)?(?:m|www|vm|vt)\.tiktok\.com\/[\S]+/,
-    /(https?:\/\/)?(www\.)?youtu(be)?\.(be|com)\/[\S]+/,
-    /(https?:\/\/)?(dd)?(?:m|www|vm|vt)\.instagram\.com\/(reel|p)\/([\S]+)/,
-    /(https?:\/\/)?(vk|vkvideo)\.(com|ru)\/([\S]+)/,
-    /(https?:\/\/)?(?:on\.)?soundcloud\.com\/([\S]+)/,
-    /(https?:\/\/)?pin\.it\/([\S]+)/,
-    /(https?:\/\/)?x\.com\/([\S]+)/,
-    /(https?:\/\/)?twitter\.com\/([\S]+)/,
-    /(https?:\/\/)?(www\.)?twitch\.(tv)\/[\S]+\/clip\/[\S]+/,
-    /(https?:\/\/)coub\.com\/([\S]+)/
+interface IRule {
+    hosts: string[];
+    path?: RegExp;
+}
+
+const rules: IRule[] = [
+    { hosts: ['tiktok.com', 'www.tiktok.com', 'm.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com'] },
+    { hosts: ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be', 'www.youtu.be'] },
+    { hosts: ['instagram.com', 'www.instagram.com', 'm.instagram.com'], path: /^\/(reels?|p)\/./ },
+    { hosts: ['vk.com', 'www.vk.com', 'm.vk.com', 'vk.ru', 'www.vk.ru', 'm.vk.ru', 'vkvideo.ru', 'www.vkvideo.ru', 'm.vkvideo.ru', 'vkvideo.com'] },
+    { hosts: ['soundcloud.com', 'www.soundcloud.com', 'm.soundcloud.com', 'on.soundcloud.com'] },
+    { hosts: ['pin.it'] },
+    { hosts: ['x.com', 'www.x.com', 'twitter.com', 'www.twitter.com', 'mobile.twitter.com'] },
+    { hosts: ['twitch.tv', 'www.twitch.tv'], path: /^\/[^/]+\/clip\/./ },
+    { hosts: ['coub.com', 'www.coub.com'] }
 ];
 
-export const supportedLinks = (): RegExp[] =>
-    base.map(r => new RegExp(r.source, 'g'));
+export const isSupportedLink = (link: string): boolean => {
+    let url: URL;
+    try {
+        url = new URL(link);
+    } catch {
+        return false;
+    }
 
-export const supportedLinksInline = (): RegExp[] =>
-    base;
+    // Главная страница сервиса без пути и параметров не считается ссылкой на медиа
+    if (url.pathname === '/' && !url.search) return false;
+
+    return rules.some(rule => rule.hosts.includes(url.hostname) && (!rule.path || rule.path.test(url.pathname)));
+};

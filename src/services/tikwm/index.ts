@@ -28,7 +28,7 @@ class Tikwm {
     private async download(url: string) {
         const response = await axios.post('https://www.tikwm.com/api/',
             new URLSearchParams({ url, hd: '1' }),
-            { headers: { 'Content-Type': 'application/x-www-form-urlencoded' } }
+            { headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, timeout: 30_000 }
         );
 
         if (!response || !response.data.data) {

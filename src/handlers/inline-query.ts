@@ -1,6 +1,6 @@
 import { Composer, InlineKeyboard, InlineQueryResult, InputMessageContent } from 'gramio';
 import { searchLinks } from '../tools/search-links';
-import { sendMessage } from '../services/telegram-api';
+import { logError, safe } from '../tools/log';
 import { retryKeboard } from '../shared/keyboards';
 import { urlData } from '../shared/callback-data';
 import { inlineSend } from '../tools/inline-send';
@@ -11,7 +11,7 @@ import { redis } from '../services/redis';
 export const inlineQuery = new Composer({ name: 'inlineQuery' })
     .inlineQuery(/.*/, async context => {
         try {
-            const links = searchLinks(context.query, true);
+            const links = searchLinks(context.query);
             if (!links) {
                 const error = '[InlineQuery Handler] No links found for search query: ' + context.query;
                 throw new Error(error);
@@ -54,63 +54,55 @@ export const inlineQuery = new Composer({ name: 'inlineQuery' })
     })
 
     .chosenInlineResult(/.*/, async context => {
+        const link = searchLinks(context.query)?.[0];
+
         try {
-            const links = searchLinks(context.query, true);
-            if (!links) {
-                const error = '[InlineQuery Handler] No links found for search query: ' + context.query;
-                console.error(error);
-                throw new Error(error);
+            if (!link) {
+                throw new Error('[InlineQuery Handler] No links found for search query: ' + context.query);
             }
 
             if (!context.inlineMessageId) {
-                const error = '[ChosenInlineResult] Missing inlineMessageId for query: ' + context.query;
-                console.error(error);
-                throw new Error(error);
+                throw new Error('[ChosenInlineResult] Missing inlineMessageId for query: ' + context.query);
             }
 
-            await inlineSend(links[0], context.inlineMessageId);
+            await inlineSend(link, context.inlineMessageId);
         } catch (e) {
-            const errorMsg = `[ChosenInlineResult] Error: ${String(e)}\nUrl: ${context.query}`;
-            console.error(errorMsg);
-            await sendMessage({
-                chat_id: process.env.CHAT_LOG!,
-                text: `🔴 ChosenInlineResult Error\n${errorMsg}`,
-                link_preview_options: { is_disabled: true }
-            });
+            await logError('ChosenInlineResult Error', `${String(e)}\nUrl: ${context.query}`);
+            if (!link || !context.inlineMessageId) return;
 
-            const payload = payloadGenerate();
-            await redis.set(payload, context.query);
-            await context.editText('💔 Failed to download media', {
-                reply_markup: retryKeboard(payload, 1)
+            await safe(async () => {
+                const payload = payloadGenerate();
+                await redis.set(payload, link);
+                await context.editText('💔 Failed to download media', {
+                    reply_markup: retryKeboard(payload, 1)
+                });
             });
         }
     })
 
     .callbackQuery(urlData, async context => {
+        // Отвечаем сразу: после долгой загрузки callback query уже протухнет
+        await safe(() => context.answerCallbackQuery());
+
+        const { hash, c: tryCount } = context.queryData;
         try {
             if (!context.inlineMessageId) {
-                const error = '[CallbackQuery] Missing inlineMessageId for hash: ' + context.queryData.hash;
-                console.error(error);
-                throw new Error(error);
+                throw new Error('[CallbackQuery] Missing inlineMessageId for hash: ' + hash);
             }
 
-            const url = await redis.get(context.queryData.hash);
+            const url = await redis.get(hash);
             if (!url) {
-                const error = '[CallbackQuery] Redis - URL not found for hash: ' + context.queryData.hash;
-                console.error(error);
-                throw new Error(error);
+                throw new Error('[CallbackQuery] Redis - URL not found for hash: ' + hash);
             }
 
+            // Текст без клавиатуры убирает кнопку Retry на время загрузки
+            await safe(() => context.editText('⏳ Media download, expect...'));
             await inlineSend(url, context.inlineMessageId);
         } catch (e) {
-            const tryCount = context.queryData.c;
-            const errorMsg = `[CallbackQuery] Error on retry #${tryCount}: ${String(e)}`;
-            console.error(errorMsg);
+            await logError('CallbackQuery', `Error on retry #${tryCount}: ${String(e)}`);
 
-            await context.editText(`💔 Failed to download media${tryCount > 0 ? ` (#${tryCount + 1})` : ''}`, {
-                reply_markup: retryKeboard(context.queryData.hash, tryCount + 1)
-            });
-        } finally {
-            await context.answerCallbackQuery();
+            await safe(() => context.editText(`💔 Failed to download media${tryCount > 0 ? ` (#${tryCount + 1})` : ''}`, {
+                reply_markup: retryKeboard(hash, tryCount + 1)
+            }));
         }
     });

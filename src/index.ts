@@ -23,7 +23,11 @@ const botStart = async () => {
         console.error("Unhandled rejection:", error);
     });
 
-    await update();
+    try {
+        await update();
+    } catch (error) {
+        console.error('Failed to update yt-dlp, starting with the current version:', error);
+    }
     await localDownload.removeFolder(process.cwd() + '/temp');
     await bot.start();
 };

@@ -1,6 +1,6 @@
 import { Composer, InlineQueryResult, InputMessageContent, InlineKeyboard } from 'gramio';
 import { searchLinks } from '../tools/search-links';
-import { sendMessage } from '../services/telegram-api';
+import { logError, safe } from '../tools/log';
 import { guestSend } from '../tools/guest-send';
 import { bot } from '../bot';
 
@@ -13,21 +13,19 @@ export const guestMessage = new Composer({ name: 'guestMessage' })
 
         let message;
         try {
-            let links = searchLinks(context.text, true);
+            let links = searchLinks(context.text);
             if (!links && context.replyMessage?.text) {
-                links = searchLinks(context.replyMessage.text, true);
+                links = searchLinks(context.replyMessage.text);
             }
 
 
             if (!links) {
                 const error = `[GuestMessage] ❌ No valid links found in guest query\n  Query: "${context.text}"\n  UserId: ${context.from?.id}`;
-                console.error(error);
                 throw new Error(error);
             }
 
             if (!context.guestQueryId) {
                 const error = `[GuestMessage] ❌ Missing guestQueryId\n  Query: "${context.text}"\n  UserId: ${context.from?.id}`;
-                console.error(error);
                 throw new Error(error);
             }
 
@@ -45,18 +43,13 @@ export const guestMessage = new Composer({ name: 'guestMessage' })
             await guestSend(links[0], message.inline_message_id!);
         } catch (e) {
             if (message) {
-                await bot.api.editMessageText({
+                const inlineMessageId = message.inline_message_id;
+                await safe(() => bot.api.editMessageText({
                     text: '❌ Failed to process your request. Please try again later.',
-                    inline_message_id: message.inline_message_id
-                });
+                    inline_message_id: inlineMessageId
+                }));
             }
 
-            const errorMsg = `[GuestMessage] ❌ Failed to process guest message\n  Text: ${context.text}\n  UserId: ${context.from?.id}\n  Error: ${String(e)}`;
-            console.error(errorMsg);
-            await sendMessage({
-                chat_id: process.env.CHAT_LOG!,
-                text: `🔴 ChosenInlineResult Error\n${errorMsg}`,
-                link_preview_options: { is_disabled: true }
-            });
+            await logError('GuestMessage Error', `Text: ${context.text}\nUserId: ${context.from?.id}\nError: ${String(e)}`);
         }
     });

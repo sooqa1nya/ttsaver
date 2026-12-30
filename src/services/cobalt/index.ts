@@ -1,4 +1,4 @@
-import { MediaUpload } from 'gramio';
+import { localDownload } from '../local-download';
 import { IResponseCobalt } from './types';
 import { IFile } from '../../types/files';
 
@@ -11,7 +11,8 @@ class Cobalt {
                 'Accept': 'application/json',
                 'Content-Type': 'application/json'
             },
-            body: JSON.stringify({ url })
+            body: JSON.stringify({ url }),
+            signal: AbortSignal.timeout(60_000)
         });
 
         const result: IResponseCobalt = await response.json();
@@ -26,34 +27,38 @@ class Cobalt {
     };
 
     public getFiles = async (link: string) => {
-        let files: IFile[] = [];
+        const files: IFile[] = [];
 
         const download = await this.download(link);
-        if (download.status === 'redirect') {
-            files.push({
-                type: await this.getFileType(download.filename),
-                url: await MediaUpload.url(download.url),
-            });
-        } else if (download.status === 'tunnel') {
-            // const localFile = await localDownload.download(download.url, Math.floor(Math.random() * 100000).toString() + download.filename);
-            files.push({
-                type: await this.getFileType(download.filename),
-                url: await MediaUpload.url(download.url)
-                // remove: localFile
-            });
-        } else if (download.status === 'picker') {
-            for (const element of download.picker) {
-                files.push({
-                    type: element.type,
-                    url: await MediaUpload.url(element.url, 'file.' + element.type)
-                });
-            }
-        }
 
-        return files;
+        try {
+            if (download.status === 'redirect' || download.status === 'tunnel') {
+                const type = await this.getFileType(download.filename);
+                const extension = await this.getFileExtension(download.filename);
+                files.push(await this.fetchFile(type, download.url, extension, download.filename));
+            } else if (download.status === 'picker') {
+                const extensions = { photo: '.jpg', video: '.mp4', gif: '.gif' };
+                for (const element of download.picker) {
+                    const extension = extensions[element.type];
+                    files.push(await this.fetchFile(element.type, element.url, extension, 'file' + extension));
+                }
+            }
+
+            return files;
+        } catch (error) {
+            await Promise.all(files.map(f => f.remove ? localDownload.removeFolder(f.remove) : undefined));
+            throw error;
+        }
     };
 
-
+    private fetchFile = async (type: IFile['type'], url: string, extension: string, fileName: string): Promise<IFile> => {
+        const local = await localDownload.download(url, extension);
+        return {
+            type,
+            url: await localDownload.toUpload(local.filePath, fileName),
+            remove: local.folderPath
+        };
+    };
 
     private getFileExtension = async (fileName: string) => {
         const fileExtension = fileName.match(/\.\w+$/);

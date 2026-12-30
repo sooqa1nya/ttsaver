@@ -1,110 +1,75 @@
-import { Payload, youtubeDl } from 'youtube-dl-exec';
+import { Flags, youtubeDl } from 'youtube-dl-exec';
 import path from 'path';
 import { IFile } from '../../types/files';
-import { MediaUpload } from 'gramio';
 import { localDownload } from '../local-download';
 import { randomUUID } from 'crypto';
 
 
+const DOWNLOAD_TIMEOUT = 600_000;
+const INFO_TIMEOUT = 60_000;
+const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
+
 class Ytdl {
-    private getInfo = async (url: string) => {
-        try {
-            return await youtubeDl(url, {
-                dumpSingleJson: true,
-                noCheckCertificates: true,
-                noWarnings: true,
-                userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36'
-            });
-        } catch (error) {
-            throw new Error('[Ytdl] getInfo Error getting content info: ' + error);
-        }
-    };
-
-    private getDownloadAll = async (url: string, customPath: string, customName: string) => {
-        return await youtubeDl(url, {
-            format: 'bestvideo+bestaudio/best',
-            mergeOutputFormat: 'mp4',
-            paths: customPath,
-            output: customName,
+    /** Coub зацикливает видео, поэтому для него заранее узнаём длительность. */
+    private getCoubFlags = async (url: string): Promise<Flags> => {
+        const info = await youtubeDl(url, {
+            dumpSingleJson: true,
             noCheckCertificates: true,
             noWarnings: true,
-            noProgress: true,
-            retries: 3,
-            maxFilesize: '2000M',
-            userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36'
-        });
-    };
+            userAgent: USER_AGENT
+        }, { timeout: INFO_TIMEOUT });
 
-    private getDownloadCoub = async (url: string, customPath: string, customName: string, info: Payload) => {
-        return await youtubeDl(url, {
-            format: 'bestvideo+bestaudio/best',
-            mergeOutputFormat: 'mp4',
-            downloadSections: `*0-${info.duration}`,
-            forceKeyframesAtCuts: true,
-            paths: customPath,
-            output: customName,
-            noCheckCertificates: true,
-            noWarnings: true,
-            noProgress: true,
-            retries: 3,
-            maxFilesize: '2000M',
-            userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36'
-        });
-    };
-
-    private downloadMedia = async (url: string, info: Payload): Promise<{ folderPath: string; filePath: string; }> => {
-        const customPath = path.join(process.cwd(), 'temp/' + randomUUID());
-
-        try {
-            const customName = `%(title)s [${new Date().getTime()}].%(ext)s`;
-
-            const ytdl = /(https?:\/\/)coub\.com\/([\S]+)/.test(url) ? await this.getDownloadCoub(url, customPath, customName, info) : await this.getDownloadAll(url, customPath, customName);
-
-            const logs = ytdl.toString();
-            let finalPath: string | null = null;
-
-            // Проверка на превышение максимального размера файла
-            if (/^[\s\S]*\[download\]\s+File\s+is\s+larger\s+than\s+max-filesize/.test(logs)) {
-                throw new Error('File is larger than max-filesize');
-            }
-
-            const mergerMatch = logs.match(/[\s\S]*\[Merger\]\s+Merging\s+formats\s+into\s+"(.+?)"/m);
-
-            if (mergerMatch) {
-                finalPath = mergerMatch[1];
-            } else {
-                const downloadMatch = logs.match(/[\s\S]*\[download\]\s+Destination:\s+(.+)$/m);
-                if (downloadMatch) {
-                    finalPath = downloadMatch[1];
-                }
-            }
-
-            if (!finalPath) {
-                throw new Error('Error search path');
-            }
-
-            return { folderPath: path.resolve(customPath), filePath: path.resolve(finalPath) };
-        } catch (error) {
-            localDownload.removeFolder(customPath);
-            throw new Error('[Ytdl]' + error);
+        if (typeof info === 'string') {
+            throw new Error('Invalid content info received: ' + info);
         }
+
+        return { downloadSections: `*0-${info.duration}`, forceKeyframesAtCuts: true };
+    };
+
+    private getType = (filePath: string): IFile['type'] => {
+        const extension = path.extname(filePath).toLowerCase();
+        if (['.mp4', '.webm', '.mkv', '.mov'].includes(extension)) return 'video';
+        if (['.jpg', '.jpeg', '.png', '.webp'].includes(extension)) return 'photo';
+        if (extension === '.gif') return 'gif';
+        return 'audio';
     };
 
     public download = async (url: string): Promise<IFile[]> => {
-        const info = await this.getInfo(url);
-        if (typeof info === 'string') {
-            throw new Error('[Ytdl] download Invalid content info received: ' + info);
+        const folderPath = path.join(process.cwd(), 'temp', randomUUID());
+
+        try {
+            const isCoub = new URL(url).hostname.endsWith('coub.com');
+
+            const output = await youtubeDl(url, {
+                format: 'bestvideo+bestaudio/best',
+                mergeOutputFormat: 'mp4',
+                paths: folderPath,
+                output: '%(title).100B.%(ext)s',
+                // Итоговый путь после склейки и перемещения
+                print: 'after_move:filepath',
+                noCheckCertificates: true,
+                noWarnings: true,
+                noProgress: true,
+                retries: 3,
+                maxFilesize: '2000M',
+                userAgent: USER_AGENT,
+                ...(isCoub ? await this.getCoubFlags(url) : {})
+            } as Flags, { timeout: DOWNLOAD_TIMEOUT });
+
+            const filePath = String(output).trim().split('\n').at(-1);
+            if (!filePath) {
+                throw new Error('No file downloaded (it may exceed max-filesize)');
+            }
+
+            return [{
+                type: this.getType(filePath),
+                url: await localDownload.toUpload(filePath),
+                remove: folderPath
+            }];
+        } catch (error) {
+            await localDownload.removeFolder(folderPath);
+            throw new Error('[Ytdl] ' + error);
         }
-
-        const patches = await this.downloadMedia(url, info);
-        const format = patches.filePath.match(/\.(\w+)$/)?.[1];
-        const type = (format === 'mp4' || format === 'webm') ? 'video' : 'audio';
-
-        return [{
-            type,
-            url: await MediaUpload.path(patches.filePath),
-            remove: patches.folderPath
-        }];
     };
 }
 

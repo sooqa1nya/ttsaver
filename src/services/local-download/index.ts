@@ -2,20 +2,21 @@ import axios from 'axios';
 import path from 'node:path';
 import { promisify } from 'util';
 import { pipeline } from 'stream';
-import { createWriteStream } from 'fs';
+import { createWriteStream, openAsBlob } from 'fs';
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { mkdir } from 'node:fs/promises';
 
 
 class LocalDownload {
-    public async download(url: string, fileName: string): Promise<{ folderPath: string; filePath: string; }> {
+    /** Имя файла случайное: внешние данные в путь не попадают. */
+    public async download(url: string, extension: string): Promise<{ folderPath: string; filePath: string; }> {
         const UUID = randomUUID();
 
         await mkdir(path.join(process.cwd(), 'temp/' + UUID), { recursive: true });
         const folderPath = path.join(process.cwd(), 'temp/' + UUID);
         const streamPipeline = promisify(pipeline);
-        const filePath: string = path.join(folderPath, fileName);
+        const filePath: string = path.join(folderPath, randomUUID() + extension);
 
         try {
             const response = await axios({
@@ -27,7 +28,8 @@ class LocalDownload {
                     'Accept': 'video/mp4,video/*,*/*'
                 },
                 maxRedirects: 5,
-                timeout: 15000
+                timeout: 15000,
+                signal: AbortSignal.timeout(300_000)
             });
 
             if (response.status !== 200) {
@@ -36,15 +38,20 @@ class LocalDownload {
 
             const fileStream = createWriteStream(filePath);
 
-            await streamPipeline(response.data, fileStream);
+            await streamPipeline(response.data, fileStream, { signal: AbortSignal.timeout(300_000) });
 
             return { folderPath, filePath };
         } catch (error) {
-            this.removeFolder(folderPath);
+            await this.removeFolder(folderPath);
             const errorMsg = `[LocalDownload] Failed to download URL: ${url}. Error: ${String(error)}`;
             console.error(errorMsg);
             throw new Error(errorMsg);
         }
+    }
+
+    /** File, который читается с диска по частям и не загружается целиком в память. */
+    public async toUpload(filePath: string, fileName: string = path.basename(filePath)) {
+        return new File([await openAsBlob(filePath)], fileName);
     }
 
     public async removeFolder(folderPath: string) {

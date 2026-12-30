@@ -2,7 +2,7 @@ import { Composer, Keyboard, type Bot, type MessageContext } from 'gramio';
 import { redis } from '../services/redis';
 import { searchLinks } from '../tools/search-links';
 import { messageSend } from '../tools/message-send';
-import { sendMessage } from '../services/telegram-api';
+import { logError } from '../tools/log';
 
 
 export const start = new Composer()
@@ -15,13 +15,7 @@ export const start = new Composer()
 
             try { await messageSend(link, context.chat.id, context.id); }
             catch (e) {
-                const errorMsg = `[StartCommand] Media send error - ${String(e)}`;
-                console.error(errorMsg, 'Link:', link);
-                await sendMessage({
-                    chat_id: process.env.CHAT_LOG!,
-                    text: `🔴 Start message\n${errorMsg}\nUrl: ${link}`,
-                    link_preview_options: { is_disabled: true }
-                });
+                await logError('Start message', `${String(e)}\nUrl: ${link}`);
                 await context.send('🚫 Media files could not be downloaded. Try sending the link to the bot.');
             }
 

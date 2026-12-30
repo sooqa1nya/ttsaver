@@ -3,3 +3,4 @@
 */temp
 /dist
 cookies.json
+docker-compose.override.yml

@@ -1,4 +1,5 @@
 import { MediaInput, TelegramError } from 'gramio';
+import { setTimeout } from 'timers/promises';
 import { localDownload } from '../services/local-download';
 import { redis } from '../services/redis';
 import { editMedia, sendAnimation, sendAudio, sendMediaGroup, sendPhoto, sendVideo } from '../services/telegram-api';
@@ -19,30 +20,49 @@ interface ICached {
     fileId: string;
 }
 
+/** total - сколько файлов по ссылке всего, items - те, для которых уже есть file_id. */
+interface ICacheEntry {
+    total: number;
+    items: ICached[];
+}
+
 interface ISendOptions {
     chat_id: string | number;
     business_connection_id?: string;
     reply_parameters?: { message_id: number; };
 }
 
-const cacheKey = (link: string) => `media:v2:${link}`;
+const cacheKey = (link: string) => `media:v3:${link}`;
 
-const readCache = async (link: string): Promise<ICached[] | null> => {
+const readCache = async (link: string): Promise<ICacheEntry | null> => {
     try {
         const value = await redis.get(cacheKey(link));
-        const items = value ? JSON.parse(value) : null;
-        return Array.isArray(items) && items.length ? items : null;
+        const entry = value ? JSON.parse(value) as ICacheEntry : null;
+        return entry?.items?.length ? entry : null;
     } catch (error) {
         console.error('[Cache] Read failed:', String(error));
         return null;
     }
 };
 
-const writeCache = async (link: string, items: ICached[]) => {
+const writeCache = async (link: string, total: number, items: ICached[]) => {
     try {
-        await redis.set(cacheKey(link), JSON.stringify(items), CACHE_TTL);
+        await redis.set(cacheKey(link), JSON.stringify({ total, items } satisfies ICacheEntry), CACHE_TTL);
     } catch (error) {
         console.error('[Cache] Write failed:', String(error));
+    }
+};
+
+/** Большие наборы упираются в лимиты Telegram: ждём, сколько он просит, и повторяем. */
+const withRetry = async <T>(send: () => Promise<T>, attempts = 5): Promise<T> => {
+    for (let attempt = 1; ; attempt++) {
+        try {
+            return await send();
+        } catch (error) {
+            const delay = error instanceof TelegramError && error.code === 429 ? error.payload?.retry_after : undefined;
+            if (delay === undefined || attempt >= attempts) throw error;
+            await setTimeout((delay + 1) * 1000);
+        }
     }
 };
 
@@ -89,12 +109,14 @@ const sendAll = async (files: IFile[], options: ISendOptions, onSent: () => void
     for (const group of toGroups(files)) {
         // sendMediaGroup принимает только от 2 до 10 элементов
         if (group.length === 1) {
-            sent.push(await sendOne(group[0], options));
+            sent.push(await withRetry(() => sendOne(group[0], options)));
         } else {
-            const media = group.map(f => f.type === 'video' ? MediaInput.video(f.url)
-                : f.type === 'audio' ? MediaInput.audio(f.url)
-                    : MediaInput.photo(f.url));
-            const messages = await sendMediaGroup({ ...options, media });
+            const messages = await withRetry(() => sendMediaGroup({
+                ...options,
+                media: group.map(f => f.type === 'video' ? MediaInput.video(f.url)
+                    : f.type === 'audio' ? MediaInput.audio(f.url)
+                        : MediaInput.photo(f.url))
+            }));
             messages.forEach((message, i) => sent.push(toCached(message, group[i].type)));
         }
         onSent();
@@ -145,10 +167,11 @@ const tryMethods = async (link: string, send: (files: IFile[], onSent: () => voi
 
 export const deliverToChat = (link: string, options: ISendOptions) => lockByLink(link, async () => {
     const cached = await readCache(link);
-    if (cached) {
+    // В чат нужен весь набор: неполный кэш (из inline) не подходит
+    if (cached && cached.items.length === cached.total) {
         let delivered = false;
         try {
-            await sendAll(cached.map(c => ({ type: c.type, url: c.fileId })), options, () => { delivered = true; });
+            await sendAll(cached.items.map(c => ({ type: c.type, url: c.fileId })), options, () => { delivered = true; });
             return;
         } catch (error) {
             if (delivered || !isContentError(error)) throw error;
@@ -159,7 +182,7 @@ export const deliverToChat = (link: string, options: ISendOptions) => lockByLink
         const sent = await sendAll(files, options, onSent);
         const items = sent.filter(item => item !== null);
         // Кэшируем только полный набор
-        if (items.length === files.length) await writeCache(link, items);
+        if (items.length === files.length) await writeCache(link, files.length, items);
     }));
 });
 
@@ -182,7 +205,7 @@ export const deliverToInline = (link: string, inlineMessageId: string) => lockBy
     const cached = await readCache(link);
     if (cached) {
         try {
-            await editInline(inlineMessageId, link, cached[0], cached.length);
+            await editInline(inlineMessageId, link, cached.items[0], cached.total);
             return;
         } catch (error) {
             if (!isContentError(error)) throw error;
@@ -191,11 +214,11 @@ export const deliverToInline = (link: string, inlineMessageId: string) => lockBy
 
     await limit(() => tryMethods(link, async files => {
         // Чтобы получить file_id, сначала загружаем файл в чат логов
-        const item = await sendOne(files[0], { chat_id: process.env.CHAT_LOG! });
+        const item = await withRetry(() => sendOne(files[0], { chat_id: process.env.CHAT_LOG! }));
         if (!item) throw new Error('Telegram returned an unsupported media type');
 
-        // Из карусели загружен только первый файл, такой набор в кэш не пишем
-        if (files.length === 1) await writeCache(link, [item]);
+        // Для карусели здесь загружен только первый файл: запоминаем его и общее количество
+        await writeCache(link, files.length, [item]);
         await editInline(inlineMessageId, link, item, files.length);
     }));
 });

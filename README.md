@@ -48,6 +48,7 @@ nano .env
 | `TELEGRAM_API_HASH` | `api_hash` с my.telegram.org |
 | `TELEGRAM_API_BASE_URL` | оставьте значение из примера |
 | `REDIS_PASSWORD` | придумайте пароль |
+| `SUPPORT_USERNAME` | необязательно: контакт поддержки, например `@username` |
 
 3. Скачайте образы и запустите контейнеры:
 

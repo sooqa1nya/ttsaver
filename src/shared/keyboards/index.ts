@@ -1,5 +1,6 @@
 import { InlineKeyboard } from 'gramio';
 import { urlData } from '../callback-data';
+import { botLink } from '../bot-info';
 
 
 export const retryKeboard = (urlHash: string, tryCount: number) => {
@@ -9,7 +10,7 @@ export const retryKeboard = (urlHash: string, tryCount: number) => {
 
 export const showMoreKeyboard = (url: string) => {
     return new InlineKeyboard()
-        .url('👀 Show more', `https://t.me/bluesaverbot?start=${url}`);
+        .url('👀 Show more', `${botLink()}?start=${url}`);
 };
 
 export const infoBMKeyboard = (text: string) => {

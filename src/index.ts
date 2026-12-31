@@ -2,6 +2,7 @@ import 'dotenv/config';
 import { bot } from './bot.js';
 import { update } from 'youtube-dl-exec';
 import { localDownload } from './services/local-download/index.js';
+import { botInfo } from './shared/bot-info/index.js';
 
 
 const botStart = async () => {
@@ -30,6 +31,11 @@ const botStart = async () => {
         console.error('Failed to update yt-dlp, starting with the current version:', error);
     }
     await localDownload.removeFolder(process.cwd() + '/temp');
+    // Узнаём имя бота до приёма первых обновлений
+    const me = await bot.api.getMe();
+    botInfo.username = me.username!;
+    botInfo.name = me.first_name;
+
     await bot.start();
 };
 

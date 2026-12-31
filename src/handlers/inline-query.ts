@@ -1,4 +1,5 @@
 import { Composer, InlineKeyboard, InlineQueryResult, InputMessageContent } from 'gramio';
+import { botInfo, botLink } from '../shared/bot-info';
 import { searchLinks } from '../tools/search-links';
 import { logError, safe } from '../tools/log';
 import { retryKeboard } from '../shared/keyboards';
@@ -28,8 +29,8 @@ export const inlineQuery = new Composer({ name: 'inlineQuery' })
                         {
                             thumbnail_url: 'https://static.vecteezy.com/system/resources/previews/019/465/852/non_2x/tick-mark-icon-symbol-on-transparent-background-free-png.png',
                             reply_markup: new InlineKeyboard().url(
-                                "💙 TikiToki Saver",
-                                "https://t.me/bluesaverbot"
+                                `💙 ${botInfo.name}`,
+                                botLink()
                             )
                         }
                     )

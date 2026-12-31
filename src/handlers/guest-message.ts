@@ -1,4 +1,5 @@
 import { Composer, InlineQueryResult, InputMessageContent, InlineKeyboard } from 'gramio';
+import { botInfo, botLink } from '../shared/bot-info';
 import { searchLinks } from '../tools/search-links';
 import { logError, safe } from '../tools/log';
 import { guestSend } from '../tools/guest-send';
@@ -38,7 +39,7 @@ export const guestMessage = new Composer({ name: 'guestMessage' })
                     '⏳ Processing..',
                     InputMessageContent.text('Processing your request, please wait...'),
                     {
-                        reply_markup: new InlineKeyboard().url('💙 TikiToki Saver', `https://t.me/bluesaverbot`),
+                        reply_markup: new InlineKeyboard().url(`💙 ${botInfo.name}`, botLink()),
                     }
                 )
             );

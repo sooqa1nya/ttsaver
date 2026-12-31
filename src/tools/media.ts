@@ -45,8 +45,8 @@ interface ISendOptions {
     reply_parameters?: { message_id: number; };
 }
 
-// v4: видео из старого кэша загружены без размеров и длительности
-const cacheKey = (link: string) => `media:v4:${link}`;
+// v5: в старом кэше гифки из Твиттера сохранены как видео
+const cacheKey = (link: string) => `media:v5:${link}`;
 
 const readCache = async (link: string): Promise<ICacheEntry | null> => {
     try {
@@ -102,16 +102,18 @@ const toCached = (message: any, fallback: IFile['type']): ICached | null => {
 };
 
 /** Для file_id из кэша ничего не нужно: Telegram уже хранит параметры видео. */
-const videoOptions = async (file: IFile) => {
+const videoMeta = async (file: IFile) => {
     const source = file.path ?? (typeof file.url === 'string' && /^https?:\/\//.test(file.url) ? file.url : undefined);
-    return { supports_streaming: true, ...(source ? await probeVideo(source) : {}) };
+    return source ? probeVideo(source) : {};
 };
+
+const videoOptions = async (file: IFile) => ({ supports_streaming: true, ...await videoMeta(file) });
 
 const sendOne = async (file: IFile, options: ISendOptions) => {
     const message = file.type === 'video' ? await sendVideo({ ...options, video: file.url, ...await videoOptions(file) })
         : file.type === 'photo' ? await sendPhoto({ ...options, photo: file.url })
             : file.type === 'audio' ? await sendAudio({ ...options, audio: file.url })
-                : await sendAnimation({ ...options, animation: file.url });
+                : await sendAnimation({ ...options, animation: file.url, ...await videoMeta(file) });
 
     return toCached(message, file.type);
 };

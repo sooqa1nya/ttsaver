@@ -16,6 +16,7 @@ const sent = [];
 const answer = { video: { file_id: 'v' } };
 stub('../dist/services/telegram-api', {
     sendVideo: async params => { sent.push(params); return answer; },
+    sendAnimation: async params => { sent.push(params); return { animation: { file_id: 'g' } }; },
     sendMediaGroup: async params => { sent.push(params); return params.media.map(() => answer); },
     sendMessage: async () => { }
 });
@@ -57,6 +58,21 @@ test('video size and duration are read and sent', async () => {
     files = [files[0], files[0]];
     await deliverToChat('two', 1, { chat_id: 1 });
     for (const item of sent.at(-1).media) assert.partialDeepStrictEqual(item, { ...expected, supports_streaming: true });
+});
+
+test('twitter gif is sent as animation', async () => {
+    const source = path.join(folder, 'gif.mp4');
+    fs.copyFileSync(video, source);
+    output = `FILE:${source}\thttps://video.twimg.com/tweet_video/abc.mp4`;
+    files = await ytdl.download('https://x.com/a/status/1');
+    assert.strictEqual(files[0].type, 'gif');
+
+    await deliverToChat('gif', 1, { chat_id: 1 });
+    assert.ok(sent.at(-1).animation);
+    assert.strictEqual(sent.at(-1).width, 180);
+
+    output = `FILE:${video}\thttps://video.twimg.com/ext_tw_video/abc.mp4`;
+    assert.strictEqual((await ytdl.download('https://x.com/a/status/2'))[0].type, 'video');
 });
 
 test('unreadable video is still sent', async t => {

@@ -10,6 +10,8 @@ import { FileTooLargeError, limits } from '../../tools/errors';
 const DOWNLOAD_TIMEOUT = 600_000;
 const INFO_TIMEOUT = 60_000;
 const FILE_MARK = 'FILE:';
+// Так Твиттер хранит свои гифки: это mp4 без звука
+const TWITTER_GIF = /\/\/video\.twimg\.com\/tweet_video\//;
 const SIZE_SKIP = /larger than max-filesize|does not pass filter \(filesize/;
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
 
@@ -30,7 +32,8 @@ class Ytdl {
         return { downloadSections: `*0-${info.duration}`, forceKeyframesAtCuts: true };
     };
 
-    private getType = (filePath: string): IFile['type'] => {
+    private getType = (filePath: string, sourceUrl: string): IFile['type'] => {
+        if (TWITTER_GIF.test(sourceUrl)) return 'gif';
         const extension = path.extname(filePath).toLowerCase();
         if (['.mp4', '.webm', '.mkv', '.mov'].includes(extension)) return 'video';
         if (['.jpg', '.jpeg', '.png', '.webp'].includes(extension)) return 'photo';
@@ -64,7 +67,8 @@ class Ytdl {
                 playlistItems: isSingle ? '1' : '1:20',
                 // Итоговый путь после склейки и перемещения
                 // Метка отличает пути от остального вывода
-                print: `after_move:${FILE_MARK}%(filepath)s`,
+                // После табуляции адрес источника: по нему узнаём гифки
+                print: `after_move:${FILE_MARK}%(filepath)s\t%(url)s`,
                 // Без тишины: из вывода видно, что ролик отсеян по размеру
                 noQuiet: true,
                 noCheckCertificates: true,
@@ -77,20 +81,23 @@ class Ytdl {
             } as Flags, { timeout: DOWNLOAD_TIMEOUT });
 
             const lines = String(output).split(/[\r\n]+/);
-            const filePaths = lines.filter(line => line.startsWith(FILE_MARK)).map(line => line.slice(FILE_MARK.length));
-            if (!filePaths.length) {
+            const downloaded = lines.filter(line => line.startsWith(FILE_MARK)).map(line => {
+                const [filePath, sourceUrl = ''] = line.slice(FILE_MARK.length).split('\t');
+                return { filePath, sourceUrl };
+            });
+            if (!downloaded.length) {
                 if (lines.some(line => SIZE_SKIP.test(line))) throw new FileTooLargeError();
                 // Пустой результат по другой причине: пусть попробует следующий способ
                 throw new Error('No file downloaded');
             }
 
             // Оценка размера бывает неточной, поэтому проверяем и готовый файл
-            for (const filePath of filePaths) {
+            for (const { filePath } of downloaded) {
                 if ((await stat(filePath)).size > limits.maxBytes) throw new FileTooLargeError();
             }
 
-            return await Promise.all(filePaths.map(async (filePath): Promise<IFile> => ({
-                type: this.getType(filePath),
+            return await Promise.all(downloaded.map(async ({ filePath, sourceUrl }): Promise<IFile> => ({
+                type: this.getType(filePath, sourceUrl),
                 url: await localDownload.toUpload(filePath),
                 path: filePath,
                 remove: folderPath

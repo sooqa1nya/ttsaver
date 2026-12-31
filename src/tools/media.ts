@@ -15,7 +15,9 @@ import { probeVideo } from './video-meta';
 
 
 const CACHE_TTL = 259200;
-const limit = createLimiter(3);
+// Сколько ссылок скачивается одновременно. Пустое или неверное значение - 3
+const maxDownloads = Number(process.env.MAX_DOWNLOADS);
+const limit = createLimiter(Number.isInteger(maxDownloads) && maxDownloads > 0 ? maxDownloads : 3);
 const lockByLink = createKeyedLock();
 // У одного пользователя одновременно только одна загрузка, чтобы он не занял все слоты
 const lockByUser = createKeyedLock();

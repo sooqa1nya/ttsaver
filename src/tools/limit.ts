@@ -3,7 +3,7 @@ export const createLimiter = (max: number) => {
     let active = 0;
     const queue: (() => void)[] = [];
 
-    return async <T>(task: () => Promise<T>): Promise<T> => {
+    const run = async <T>(task: () => Promise<T>): Promise<T> => {
         if (active >= max) await new Promise<void>(resolve => queue.push(resolve));
         else active++;
 
@@ -15,13 +15,16 @@ export const createLimiter = (max: number) => {
             else active--;
         }
     };
+
+    /** true, если новой задаче придётся ждать. */
+    return Object.assign(run, { busy: () => active >= max });
 };
 
 /** Задачи с одинаковым ключом выполняются по очереди. */
 export const createKeyedLock = () => {
     const tails = new Map<string, Promise<unknown>>();
 
-    return async <T>(key: string, task: () => Promise<T>): Promise<T> => {
+    const lock = async <T>(key: string, task: () => Promise<T>): Promise<T> => {
         const run = (tails.get(key) ?? Promise.resolve()).then(task);
         const tail = run.catch(() => { });
         tails.set(key, tail);
@@ -32,6 +35,8 @@ export const createKeyedLock = () => {
             if (tails.get(key) === tail) tails.delete(key);
         }
     };
+
+    return Object.assign(lock, { busy: (key: string) => tails.has(key) });
 };
 
 export const withTimeout = async <T>(promise: Promise<T>, ms: number, label: string): Promise<T> => {

@@ -16,8 +16,12 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 WORKDIR /project
-COPY package*.json ./
+# Бот работает не от root. Ему нужно писать в temp и обновлять yt-dlp в node_modules
+RUN chown node:node /project
+USER node
+
+COPY --chown=node:node package*.json ./
 RUN npm ci --omit=dev
-COPY --from=build /project/dist ./dist
+COPY --chown=node:node --from=build /project/dist ./dist
 
 CMD ["node", "dist/index.js"]

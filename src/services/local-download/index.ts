@@ -1,11 +1,12 @@
 import axios from 'axios';
 import path from 'node:path';
 import { promisify } from 'util';
-import { pipeline } from 'stream';
+import { pipeline, Transform } from 'stream';
 import { createWriteStream, openAsBlob } from 'fs';
 import { randomUUID } from 'node:crypto';
 import { rm } from 'node:fs/promises';
 import { mkdir } from 'node:fs/promises';
+import { FileTooLargeError, limits } from '../../tools/errors';
 
 
 class LocalDownload {
@@ -36,13 +37,35 @@ class LocalDownload {
                 throw new Error(`Server responded with status: ${response.status}`);
             }
 
+            // Страницу с ошибкой нельзя выдавать за медиафайл
+            const contentType = String(response.headers['content-type'] ?? '');
+            if (/text\/html|application\/json/i.test(contentType)) {
+                response.data.destroy();
+                throw new Error(`Unexpected content type: ${contentType}`);
+            }
+
+            if (Number(response.headers['content-length']) > limits.maxBytes) {
+                response.data.destroy();
+                throw new FileTooLargeError();
+            }
+
+            // Content-Length есть не всегда, поэтому считаем и сами байты
+            let size = 0;
+            const counter = new Transform({
+                transform(part, _, done) {
+                    size += part.length;
+                    done(size > limits.maxBytes ? new FileTooLargeError() : null, part);
+                }
+            });
             const fileStream = createWriteStream(filePath);
 
-            await streamPipeline(response.data, fileStream, { signal: AbortSignal.timeout(300_000) });
+            await streamPipeline(response.data, counter, fileStream, { signal: AbortSignal.timeout(300_000) });
+            if (!size) throw new Error('The downloaded file is empty');
 
             return { folderPath, filePath };
         } catch (error) {
             await this.removeFolder(folderPath);
+            if (error instanceof FileTooLargeError) throw error;
             const errorMsg = `[LocalDownload] Failed to download URL: ${url}. Error: ${String(error)}`;
             console.error(errorMsg);
             throw new Error(errorMsg);

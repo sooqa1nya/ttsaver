@@ -13,22 +13,10 @@ services:
       API_URL: "http://cobalt-api:9000/"
       #COOKIE_PATH: "/cookies.json"
 
-    labels:
-      - com.centurylinklabs.watchtower.scope=cobalt
-      #volumes:
+    #volumes:
       #- ./cookies.json:/cookies.json
     networks:
       - SaverAndCobalt
-
-  # Необязательный: получает доступ к docker.sock, то есть права root на хосте.
-  # Включается так: docker compose --profile autoupdate up -d
-  watchtower:
-    image: nickfedor/watchtower:latest
-    profiles: ["autoupdate"]
-    restart: unless-stopped
-    command: --cleanup --scope cobalt --interval 900 --include-restarting
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
 
   telegram-bot-api:
     image: gramiojs/telegram-bot-api:latest

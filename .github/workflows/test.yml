@@ -1,0 +1,19 @@
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    container: node:26-bookworm
+    env:
+      YOUTUBE_DL_SKIP_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm ci
+      - run: npm test

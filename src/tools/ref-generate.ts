@@ -1,11 +1,5 @@
-export const payloadGenerate = (): string => {
-    const characters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-    let result = '';
+import { createHash } from 'node:crypto';
 
-    for (let i = 0; i < 20; i++) {
-        const randomIndex = Math.floor(Math.random() * characters.length);
-        result += characters[randomIndex];
-    }
-
-    return result;
-};
+/** Одна и та же ссылка всегда даёт один payload, поэтому Redis не растёт от повторов. */
+export const payloadGenerate = (link: string): string =>
+    createHash('sha256').update(link).digest('base64url').slice(0, 22);

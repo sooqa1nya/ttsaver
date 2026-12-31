@@ -1,4 +1,5 @@
-import { deliverToInline } from './media';
+import { deliverToInline, IQueueStatus } from './media';
 
 
-export const inlineSend = (link: string, userId: number, inlineMessageId: string) => deliverToInline(link, userId, inlineMessageId);
+export const inlineSend = (link: string, userId: number, inlineMessageId: string, status?: IQueueStatus) =>
+    deliverToInline(link, userId, inlineMessageId, status);

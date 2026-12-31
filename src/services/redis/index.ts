@@ -12,8 +12,9 @@ class Redis {
             .connect();
     }
 
+    /** EX = 0 - хранить без срока. */
     public async set(key: string, value: string, EX: number = 604800) {
-        return (await this.client).set(key, value, { EX });
+        return (await this.client).set(key, value, EX ? { EX } : undefined);
     }
 
     public async get(key: string) {

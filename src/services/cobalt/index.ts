@@ -11,7 +11,7 @@ class Cobalt {
                 'Accept': 'application/json',
                 'Content-Type': 'application/json'
             },
-            body: JSON.stringify({ url }),
+            body: JSON.stringify({ url, videoQuality: '1080' }),
             signal: AbortSignal.timeout(60_000)
         });
 

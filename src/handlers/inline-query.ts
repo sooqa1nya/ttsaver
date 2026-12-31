@@ -2,6 +2,8 @@ import { Composer, InlineKeyboard, InlineQueryResult, InputMessageContent } from
 import { botInfo, botLink } from '../shared/bot-info';
 import { searchLinks } from '../tools/search-links';
 import { logError, safe } from '../tools/log';
+import { FileTooLargeError, userMessage } from '../tools/errors';
+import { QUEUED_TEXT } from '../tools/queue-notice';
 import { retryKeboard } from '../shared/keyboards';
 import { urlData } from '../shared/callback-data';
 import { inlineSend } from '../tools/inline-send';
@@ -66,14 +68,23 @@ export const inlineQuery = new Composer({ name: 'inlineQuery' })
                 throw new Error('[ChosenInlineResult] Missing inlineMessageId for query: ' + context.query);
             }
 
-            await inlineSend(link, context.from.id, context.inlineMessageId);
+            await inlineSend(link, context.from.id, context.inlineMessageId, {
+                queued: () => context.editText(QUEUED_TEXT),
+                started: () => context.editText('⏳ Media download, expect...')
+            });
         } catch (e) {
             await logError('ChosenInlineResult Error', `${String(e)}\nUrl: ${context.query}`);
             if (!link || !context.inlineMessageId) return;
 
+            // Повтор не поможет, если файл слишком большой
+            if (e instanceof FileTooLargeError) {
+                await safe(() => context.editText(userMessage(e, '')));
+                return;
+            }
+
             await safe(async () => {
-                const payload = payloadGenerate();
-                await redis.set(payload, link);
+                const payload = payloadGenerate(link);
+                await redis.set(payload, link, 0);
                 await context.editText('💔 Failed to download media', {
                     reply_markup: retryKeboard(payload, 1)
                 });
@@ -98,12 +109,17 @@ export const inlineQuery = new Composer({ name: 'inlineQuery' })
 
             // Текст без клавиатуры убирает кнопку Retry на время загрузки
             await safe(() => context.editText('⏳ Media download, expect...'));
-            await inlineSend(url, context.from.id, context.inlineMessageId);
+            await inlineSend(url, context.from.id, context.inlineMessageId, {
+                queued: () => context.editText(QUEUED_TEXT),
+                started: () => context.editText('⏳ Media download, expect...')
+            });
         } catch (e) {
             await logError('CallbackQuery', `Error on retry #${tryCount}: ${String(e)}`);
 
-            await safe(() => context.editText(`💔 Failed to download media${tryCount > 0 ? ` (#${tryCount + 1})` : ''}`, {
-                reply_markup: retryKeboard(hash, tryCount + 1)
-            }));
+            await safe(() => e instanceof FileTooLargeError
+                ? context.editText(userMessage(e, ''))
+                : context.editText(`💔 Failed to download media${tryCount > 0 ? ` (#${tryCount + 1})` : ''}`, {
+                    reply_markup: retryKeboard(hash, tryCount + 1)
+                }));
         }
     });

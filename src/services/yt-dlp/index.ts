@@ -3,6 +3,8 @@ import path from 'path';
 import { IFile } from '../../types/files';
 import { localDownload } from '../local-download';
 import { randomUUID } from 'crypto';
+import { stat } from 'fs/promises';
+import { FileTooLargeError, limits } from '../../tools/errors';
 
 
 const DOWNLOAD_TIMEOUT = 600_000;
@@ -38,31 +40,44 @@ class Ytdl {
         const folderPath = path.join(process.cwd(), 'temp', randomUUID());
 
         try {
-            const isCoub = new URL(url).hostname.endsWith('coub.com');
+            const { hostname } = new URL(url);
+            const isCoub = hostname.endsWith('coub.com');
+            const isSoundCloud = hostname.endsWith('soundcloud.com');
+            const isSingle = isSoundCloud || /(^|\.)(vk\.com|vk\.ru|vkvideo\.ru|vkvideo\.com)$/.test(hostname);
 
             const output = await youtubeDl(url, {
-                format: 'bestvideo+bestaudio/best',
+                format: isSoundCloud ? 'bestaudio/best' : 'bestvideo+bestaudio/best',
+                // Не выше 1080p и по возможности H.264 + AAC: их проигрывают все клиенты
+                formatSort: 'res:1080,vcodec:h264,acodec:aac',
+                // Ролики больше лимита не скачиваются, если размер известен заранее
+                matchFilters: `filesize<?${limits.maxBytes} & filesize_approx<?${limits.maxBytes}`,
+                // .opus Telegram не считает аудиозаписью
+                ...(isSoundCloud ? { extractAudio: true, audioFormat: 'mp3' } : {}),
                 mergeOutputFormat: 'mp4',
                 paths: folderPath,
                 // У элементов карусели названия могут совпадать, поэтому добавляем номер
                 output: '%(playlist_index&{}-|)s%(title).100B.%(ext)s',
-                // watch?v=...&list=... - только само видео, а из каруселей не больше 50 файлов
+                // watch?v=...&list=... - только само видео, из каруселей не больше 20 файлов
                 noPlaylist: true,
-                playlistItems: '1:50',
+                playlistItems: isSingle ? '1' : '1:20',
                 // Итоговый путь после склейки и перемещения
                 print: 'after_move:filepath',
                 noCheckCertificates: true,
                 noWarnings: true,
                 noProgress: true,
                 retries: 3,
-                maxFilesize: '2000M',
+                maxFilesize: String(limits.maxBytes),
                 userAgent: USER_AGENT,
                 ...(isCoub ? await this.getCoubFlags(url) : {})
             } as Flags, { timeout: DOWNLOAD_TIMEOUT });
 
             const filePaths = String(output).trim().split('\n').filter(Boolean);
-            if (!filePaths.length) {
-                throw new Error('No file downloaded (it may exceed max-filesize)');
+            // Без ошибки и без файла yt-dlp завершается, когда ролик отсеян по размеру
+            if (!filePaths.length) throw new FileTooLargeError();
+
+            // Оценка размера бывает неточной, поэтому проверяем и готовый файл
+            for (const filePath of filePaths) {
+                if ((await stat(filePath)).size > limits.maxBytes) throw new FileTooLargeError();
             }
 
             return await Promise.all(filePaths.map(async (filePath): Promise<IFile> => ({
@@ -72,6 +87,7 @@ class Ytdl {
             })));
         } catch (error) {
             await localDownload.removeFolder(folderPath);
+            if (error instanceof FileTooLargeError) throw error;
             throw new Error('[Ytdl] ' + error);
         }
     };

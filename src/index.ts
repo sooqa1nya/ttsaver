@@ -19,6 +19,8 @@ const botStart = async () => {
 
     process.on("uncaughtException", (error) => {
         console.error("Uncaught exception:", error);
+        // Состояние процесса неизвестно: выходим, Docker перезапустит контейнер
+        process.exit(1);
     });
 
     process.on("unhandledRejection", (error) => {

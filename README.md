@@ -68,24 +68,10 @@ docker compose logs -f ttsaver
 ```bash
 curl -fsSLO https://raw.githubusercontent.com/sooqa1nya/ttsaver/master/docker-compose.yml
 docker compose pull
-docker compose up -d
+docker compose up -d --remove-orphans
 ```
 
 Команда `curl` заменяет ваш `docker-compose.yml`: если вы его меняли, сохраните копию. Если в `.env.example` появились новые переменные, добавьте их в `.env`.
-
-## Автообновление Cobalt (необязательно)
-
-Watchtower может сам обновлять Cobalt. Он получает доступ к `docker.sock`, то есть фактически права root на сервере, поэтому по умолчанию выключен.
-
-```bash
-docker compose --profile autoupdate up -d
-```
-
-Выключить:
-
-```bash
-docker compose --profile autoupdate rm -sf watchtower
-```
 
 ## Разработка
 

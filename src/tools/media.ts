@@ -6,8 +6,10 @@ import { editMedia, sendAnimation, sendAudio, sendMediaGroup, sendPhoto, sendVid
 import { showMoreKeyboard } from '../shared/keyboards';
 import { IFile } from '../types/files';
 import { chunk } from './chunk';
+import { FileTooLargeError } from './errors';
 import { getMethods } from './get-methods';
 import { createKeyedLock, createLimiter } from './limit';
+import { safe } from './log';
 import { payloadGenerate } from './ref-generate';
 
 
@@ -26,6 +28,12 @@ interface ICached {
 interface ICacheEntry {
     total: number;
     items: ICached[];
+}
+
+/** Уведомления о том, что загрузка ждёт своей очереди и что она началась. */
+export interface IQueueStatus {
+    queued: () => unknown;
+    started: () => unknown;
 }
 
 interface ISendOptions {
@@ -143,6 +151,8 @@ const tryMethods = async (link: string, send: (files: IFile[], onSent: () => voi
         try {
             files = await getFiles();
         } catch (error) {
+            // Другой способ скачивания тот же файл меньше не сделает
+            if (error instanceof FileTooLargeError) throw error;
             lastError = error;
             continue;
         }
@@ -167,32 +177,73 @@ const tryMethods = async (link: string, send: (files: IFile[], onSent: () => voi
     throw new Error(`All methods failed. Last error: ${String(lastError)}`);
 };
 
-export const deliverToChat = (link: string, userId: number, options: ISendOptions) => lockByLink(link, async () => {
-    const cached = await readCache(link);
-    // В чат нужен весь набор: неполный кэш (из inline) не подходит
-    if (cached && cached.items.length === cached.total) {
-        let delivered = false;
-        try {
-            await sendAll(cached.items.map(c => ({ type: c.type, url: c.fileId })), options, () => { delivered = true; });
-            return;
-        } catch (error) {
-            if (delivered || !isContentError(error)) throw error;
-        }
-    }
+/**
+ * Сначала очередь пользователя, потом блокировка ссылки: так чужая длинная очередь
+ * не задерживает тех, кто прислал ту же ссылку. Слот загрузки занимает сама задача.
+ */
+const inQueue = async (link: string, userId: number, status: IQueueStatus | undefined, task: (begin: () => Promise<void>) => Promise<void>) => {
+    const user = String(userId);
+    const waiting = lockByUser.busy(user) || lockByLink.busy(link) || limit.busy();
+    const notice = status && waiting ? safe(status.queued) : undefined;
+    let started = false;
 
-    await lockByUser(String(userId), () => limit(() => tryMethods(link, async (files, onSent) => {
-        const sent = await sendAll(files, options, onSent);
-        const items = sent.filter(item => item !== null);
-        // Кэшируем только полный набор
-        if (items.length === files.length) await writeCache(link, files.length, items);
-    })));
-});
+    const begin = async () => {
+        if (!notice || started) return;
+        started = true;
+        await notice;
+        await safe(status!.started);
+    };
+
+    try {
+        await lockByUser(user, () => lockByLink(link, () => task(begin)));
+    } finally {
+        await begin();
+    }
+};
+
+/** false, если отправить из кэша нельзя и нужно скачивать. */
+const sendCached = async (link: string, options: ISendOptions, begin?: () => Promise<void>) => {
+    const cached = await readCache(link);
+    // В чат нужен весь набор: неполный кэш не подходит
+    if (!cached || cached.items.length !== cached.total) return false;
+
+    await begin?.();
+    let delivered = false;
+    try {
+        await sendAll(cached.items.map(c => ({ type: c.type, url: c.fileId })), options, () => { delivered = true; });
+        return true;
+    } catch (error) {
+        if (delivered || !isContentError(error)) throw error;
+        return false;
+    }
+};
+
+export const deliverToChat = async (link: string, userId: number, options: ISendOptions, status?: IQueueStatus) => {
+    // Готовое из кэша отдаём сразу, без очереди
+    if (await sendCached(link, options)) return;
+
+    await inQueue(link, userId, status, async begin => {
+        // Пока ждали, эту ссылку мог скачать кто-то другой
+        if (await sendCached(link, options, begin)) return;
+
+        await limit(async () => {
+            await begin();
+            await tryMethods(link, async (files, onSent) => {
+                const sent = await sendAll(files, options, onSent);
+                const items = sent.filter(item => item !== null);
+                // Кэшируем только полный набор
+                if (items.length === files.length) await writeCache(link, files.length, items);
+            });
+        });
+    });
+};
 
 const editInline = async (inlineMessageId: string, link: string, item: ICached, total: number) => {
     let replyMarkup;
     if (total > 1) {
-        const payload = payloadGenerate();
-        await redis.set(payload, link);
+        const payload = payloadGenerate(link);
+        // Без срока: кнопка "Show more" остаётся в сообщении навсегда
+        await redis.set(payload, link, 0);
         replyMarkup = showMoreKeyboard(payload);
     }
 
@@ -205,24 +256,50 @@ const editInline = async (inlineMessageId: string, link: string, item: ICached, 
     });
 };
 
-export const deliverToInline = (link: string, userId: number, inlineMessageId: string) => lockByLink(link, async () => {
+/** false, если в кэше нет подходящего файла. */
+const editFromCache = async (link: string, inlineMessageId: string, begin?: () => Promise<void>) => {
     const cached = await readCache(link);
-    if (cached) {
-        try {
-            await editInline(inlineMessageId, link, cached.items[0], cached.total);
-            return;
-        } catch (error) {
-            if (!isContentError(error)) throw error;
-        }
+    if (!cached) return false;
+
+    await begin?.();
+    try {
+        await editInline(inlineMessageId, link, cached.items[0], cached.total);
+        return true;
+    } catch (error) {
+        if (!isContentError(error)) throw error;
+        return false;
     }
+};
 
-    await lockByUser(String(userId), () => limit(() => tryMethods(link, async files => {
-        // Чтобы получить file_id, сначала загружаем файл в чат логов
-        const item = await withRetry(() => sendOne(files[0], { chat_id: process.env.CHAT_LOG! }));
-        if (!item) throw new Error('Telegram returned an unsupported media type');
+/** Догружает остальные файлы карусели в чат логов, чтобы "Show more" не скачивал всё заново. */
+const cacheRest = async (link: string, first: ICached, files: IFile[]) => {
+    try {
+        const sent = await sendAll(files.slice(1), { chat_id: process.env.CHAT_LOG! }, () => { });
+        const items = [first, ...sent.filter(item => item !== null)];
+        if (items.length === files.length) await writeCache(link, files.length, items);
+    } catch (error) {
+        // Пользователь уже получил первый файл, поэтому это не ошибка для него
+        console.error('[Media] Failed to cache the whole set:', String(error));
+    }
+};
 
-        // Для карусели здесь загружен только первый файл: запоминаем его и общее количество
-        await writeCache(link, files.length, [item]);
-        await editInline(inlineMessageId, link, item, files.length);
-    })));
-});
+export const deliverToInline = async (link: string, userId: number, inlineMessageId: string, status?: IQueueStatus) => {
+    if (await editFromCache(link, inlineMessageId)) return;
+
+    await inQueue(link, userId, status, async begin => {
+        if (await editFromCache(link, inlineMessageId, begin)) return;
+
+        await limit(async () => {
+            await begin();
+            await tryMethods(link, async files => {
+                // Чтобы получить file_id, сначала загружаем файл в чат логов
+                const item = await withRetry(() => sendOne(files[0], { chat_id: process.env.CHAT_LOG! }));
+                if (!item) throw new Error('Telegram returned an unsupported media type');
+
+                await writeCache(link, files.length, [item]);
+                await editInline(inlineMessageId, link, item, files.length);
+                if (files.length > 1) await cacheRest(link, item, files);
+            });
+        });
+    });
+};

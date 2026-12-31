@@ -30,6 +30,7 @@ stub('services/redis', { redis: { get: async key => store.get(key) ?? null, set:
 stub('tools/get-methods', { getMethods: () => methods });
 
 const { deliverToChat, deliverToInline } = require('../dist/tools/media');
+const { FileTooLargeError } = require('../dist/tools/errors');
 
 const photos = count => Array.from({ length: count }, (_, i) => ({ type: 'photo', url: `u${i}` }));
 const telegramError = (error_code, description, parameters) => new TelegramError({ ok: false, error_code, description, parameters }, 'sendPhoto', {});
@@ -53,7 +54,7 @@ test('large sets are sent in parts and repeated from cache', async () => {
     }
 });
 
-test('partial inline cache is completed in chat', async () => {
+test('inline carousel is downloaded once', async () => {
     let downloads = 0;
     methods = [async () => { downloads++; return photos(30); }];
 
@@ -64,8 +65,42 @@ test('partial inline cache is completed in chat', async () => {
 
     calls = [];
     await deliverToChat('link', 1, options);
-    assert.strictEqual(downloads, 2);
+    assert.strictEqual(downloads, 1);
     assert.strictEqual(sentCount(), 30);
+});
+
+const slowMethod = (ms, link) => async () => {
+    await new Promise(resolve => setTimeout(resolve, ms));
+    return [{ type: 'photo', url: link }];
+};
+
+test('queue of one user does not delay others', async () => {
+    const order = [];
+    methods = [slowMethod(60, 'x')];
+    const run = (link, user, name) => deliverToChat(link, user, options).then(() => order.push(name));
+
+    await Promise.all([run('slow', 1, 'a1'), run('same', 1, 'a2'), run('same', 2, 'b')]);
+    assert.deepStrictEqual(order, ['a1', 'b', 'a2']);
+});
+
+test('queue status is reported only when waiting', async () => {
+    const events = [];
+    methods = [slowMethod(30, 'x')];
+    const status = name => ({ queued: () => events.push(`${name} queued`), started: () => events.push(`${name} started`) });
+
+    await Promise.all([
+        deliverToChat('a', 1, options, status('first')),
+        deliverToChat('b', 1, options, status('second'))
+    ]);
+    assert.deepStrictEqual(events, ['second queued', 'second started']);
+});
+
+test('too large file is not retried with another method', async () => {
+    let fallbacks = 0;
+    methods = [async () => { throw new FileTooLargeError(); }, async () => { fallbacks++; return photos(1); }];
+
+    await assert.rejects(deliverToChat('big', 1, options), FileTooLargeError);
+    assert.strictEqual(fallbacks, 0);
 });
 
 test('rate limit is retried, permission error does not try other methods', async () => {

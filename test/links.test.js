@@ -10,7 +10,13 @@ test('supported links are found', () => {
         'https://www.youtube.com/watch?v=abc&list=xyz',
         'https://youtube.com/shorts/abc',
         'youtu.be/abc',
-        'см. https://x.com/a/status/1.'
+        'см. https://x.com/a/status/1.',
+        'https://soundcloud.com/artist/track',
+        'https://on.soundcloud.com/abc',
+        'https://vk.com/video-1_2',
+        'https://vk.com/clips-1?z=clip-1_2',
+        'https://vm.tiktok.com/abc/',
+        'https://coub.com/view/abc'
     ]) assert.ok(searchLinks(text), text);
 });
 
@@ -21,7 +27,13 @@ test('other links, channels and playlists are ignored', () => {
         'https://youtube.com/',
         'https://youtube.com/@channel',
         'https://youtube.com/playlist?list=abc',
-        'https://youtube.com/watch?list=abc'
+        'https://youtube.com/watch?list=abc',
+        'https://soundcloud.com/artist',
+        'https://soundcloud.com/artist/sets/x',
+        'https://soundcloud.com/artist/tracks',
+        'https://vk.com/videos-1',
+        'https://vkvideo.ru/playlist/-1_2',
+        'https://tiktok.com/@user'
     ]) assert.strictEqual(searchLinks(text), null, text);
 });
 

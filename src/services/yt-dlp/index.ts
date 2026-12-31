@@ -9,6 +9,8 @@ import { FileTooLargeError, limits } from '../../tools/errors';
 
 const DOWNLOAD_TIMEOUT = 600_000;
 const INFO_TIMEOUT = 60_000;
+const FILE_MARK = 'FILE:';
+const SIZE_SKIP = /larger than max-filesize|does not pass filter \(filesize/;
 const USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/148.0.0.0 Safari/537.36';
 
 class Ytdl {
@@ -61,7 +63,10 @@ class Ytdl {
                 noPlaylist: true,
                 playlistItems: isSingle ? '1' : '1:20',
                 // Итоговый путь после склейки и перемещения
-                print: 'after_move:filepath',
+                // Метка отличает пути от остального вывода
+                print: `after_move:${FILE_MARK}%(filepath)s`,
+                // Без тишины: из вывода видно, что ролик отсеян по размеру
+                noQuiet: true,
                 noCheckCertificates: true,
                 noWarnings: true,
                 noProgress: true,
@@ -71,9 +76,13 @@ class Ytdl {
                 ...(isCoub ? await this.getCoubFlags(url) : {})
             } as Flags, { timeout: DOWNLOAD_TIMEOUT });
 
-            const filePaths = String(output).trim().split('\n').filter(Boolean);
-            // Без ошибки и без файла yt-dlp завершается, когда ролик отсеян по размеру
-            if (!filePaths.length) throw new FileTooLargeError();
+            const lines = String(output).split(/[\r\n]+/);
+            const filePaths = lines.filter(line => line.startsWith(FILE_MARK)).map(line => line.slice(FILE_MARK.length));
+            if (!filePaths.length) {
+                if (lines.some(line => SIZE_SKIP.test(line))) throw new FileTooLargeError();
+                // Пустой результат по другой причине: пусть попробует следующий способ
+                throw new Error('No file downloaded');
+            }
 
             // Оценка размера бывает неточной, поэтому проверяем и готовый файл
             for (const filePath of filePaths) {
@@ -83,6 +92,7 @@ class Ytdl {
             return await Promise.all(filePaths.map(async (filePath): Promise<IFile> => ({
                 type: this.getType(filePath),
                 url: await localDownload.toUpload(filePath),
+                path: filePath,
                 remove: folderPath
             })));
         } catch (error) {

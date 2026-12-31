@@ -11,6 +11,7 @@ import { getMethods } from './get-methods';
 import { createKeyedLock, createLimiter } from './limit';
 import { safe } from './log';
 import { payloadGenerate } from './ref-generate';
+import { probeVideo } from './video-meta';
 
 
 const CACHE_TTL = 259200;
@@ -42,7 +43,8 @@ interface ISendOptions {
     reply_parameters?: { message_id: number; };
 }
 
-const cacheKey = (link: string) => `media:v3:${link}`;
+// v4: видео из старого кэша загружены без размеров и длительности
+const cacheKey = (link: string) => `media:v4:${link}`;
 
 const readCache = async (link: string): Promise<ICacheEntry | null> => {
     try {
@@ -97,8 +99,14 @@ const toCached = (message: any, fallback: IFile['type']): ICached | null => {
     return null;
 };
 
+/** Для file_id из кэша ничего не нужно: Telegram уже хранит параметры видео. */
+const videoOptions = async (file: IFile) => {
+    const source = file.path ?? (typeof file.url === 'string' && /^https?:\/\//.test(file.url) ? file.url : undefined);
+    return { supports_streaming: true, ...(source ? await probeVideo(source) : {}) };
+};
+
 const sendOne = async (file: IFile, options: ISendOptions) => {
-    const message = file.type === 'video' ? await sendVideo({ ...options, video: file.url, supports_streaming: true })
+    const message = file.type === 'video' ? await sendVideo({ ...options, video: file.url, ...await videoOptions(file) })
         : file.type === 'photo' ? await sendPhoto({ ...options, photo: file.url })
             : file.type === 'audio' ? await sendAudio({ ...options, audio: file.url })
                 : await sendAnimation({ ...options, animation: file.url });
@@ -121,9 +129,11 @@ const sendAll = async (files: IFile[], options: ISendOptions, onSent: () => void
         if (group.length === 1) {
             sent.push(await withRetry(() => sendOne(group[0], options)));
         } else {
+            // Параметры видео читаем один раз, даже если отправку придётся повторить
+            const videos = await Promise.all(group.map(f => f.type === 'video' ? videoOptions(f) : undefined));
             const messages = await withRetry(() => sendMediaGroup({
                 ...options,
-                media: group.map(f => f.type === 'video' ? MediaInput.video(f.url, { supports_streaming: true })
+                media: group.map((f, i) => f.type === 'video' ? MediaInput.video(f.url, videos[i])
                     : f.type === 'audio' ? MediaInput.audio(f.url)
                         : MediaInput.photo(f.url))
             }));

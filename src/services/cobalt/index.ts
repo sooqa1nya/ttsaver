@@ -56,7 +56,8 @@ class Cobalt {
         return {
             type,
             url: await localDownload.toUpload(local.filePath, fileName),
-            remove: local.folderPath
+            remove: local.folderPath,
+            path: local.filePath
         };
     };
 

@@ -81,7 +81,8 @@ class TikTokApiDl {
                     files.push({
                         type: 'video',
                         url: await localDownload.toUpload(localFile.filePath),
-                        remove: localFile.folderPath
+                        remove: localFile.folderPath,
+                        path: localFile.filePath
                     });
                     break;
                 }
@@ -132,7 +133,8 @@ class TikTokApiDl {
                     files.push({
                         type: 'video',
                         url: await localDownload.toUpload(localFile.filePath),
-                        remove: localFile.folderPath
+                        remove: localFile.folderPath,
+                        path: localFile.filePath
                     });
                 }
             } else if (download.result?.videoSD) {

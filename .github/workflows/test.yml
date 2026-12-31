@@ -15,5 +15,6 @@ jobs:
       YOUTUBE_DL_SKIP_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v4
+      - run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
       - run: npm ci
       - run: npm test

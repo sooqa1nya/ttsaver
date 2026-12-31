@@ -1,6 +1,6 @@
 services:
   cobalt-api:
-    image: ghcr.io/imputnet/cobalt:latest
+    image: ghcr.io/zimpatrick/cobalt:latest
     init: true
     read_only: true
     restart: unless-stopped

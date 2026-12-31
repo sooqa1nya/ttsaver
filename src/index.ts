@@ -10,7 +10,8 @@ const botStart = async () => {
     for (const signal of signals) {
         process.on(signal, async () => {
             console.log(`Received ${signal}. Initiating graceful shutdown...`);
-            await bot.stop();
+            // Даём начатым загрузкам закончиться (меньше, чем stop_grace_period в compose)
+            await bot.stop(90_000);
             process.exit(0);
         });
     }
@@ -32,4 +33,8 @@ const botStart = async () => {
     await bot.start();
 };
 
-botStart();
+// Без выхода процесс остался бы жить из-за соединения с Redis, и Docker его не перезапустил бы
+botStart().catch(error => {
+    console.error('Failed to start the bot:', error);
+    process.exit(1);
+});

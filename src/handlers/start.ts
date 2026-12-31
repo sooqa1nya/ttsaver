@@ -13,7 +13,7 @@ export const start = new Composer()
                 return await context.send(`😔 The link was not found\nJust send me the link and I'll take care of everything 😏`);
             }
 
-            try { await messageSend(link, context.chat.id, context.id); }
+            try { await messageSend(link, context.from.id, context.chat.id, context.id); }
             catch (e) {
                 await logError('Start message', `${String(e)}\nUrl: ${link}`);
                 await context.send('🚫 Media files could not be downloaded. Try sending the link to the bot.');

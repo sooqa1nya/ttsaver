@@ -7,26 +7,29 @@ import { bot } from '../bot';
 
 export const guestMessage = new Composer({ name: 'guestMessage' })
     .on('guest_message', async context => {
-        if (!context.hasText() || !context.hasFrom() || context.hasViaBot()) {
+        const text = context.text ?? context.caption;
+        if (!text || !context.hasFrom() || context.hasViaBot()) {
             return;
         }
 
         let message;
         try {
-            let links = searchLinks(context.text);
-            if (!links && context.replyMessage?.text) {
-                links = searchLinks(context.replyMessage.text);
-            }
-
-
-            if (!links) {
-                const error = `[GuestMessage] ❌ No valid links found in guest query\n  Query: "${context.text}"\n  UserId: ${context.from?.id}`;
-                throw new Error(error);
-            }
+            const replyText = context.replyMessage?.text ?? context.replyMessage?.caption;
+            const links = searchLinks(text) ?? (replyText ? searchLinks(replyText) : null);
 
             if (!context.guestQueryId) {
-                const error = `[GuestMessage] ❌ Missing guestQueryId\n  Query: "${context.text}"\n  UserId: ${context.from?.id}`;
-                throw new Error(error);
+                throw new Error(`[GuestMessage] ❌ Missing guestQueryId\n  Query: "${text}"\n  UserId: ${context.from.id}`);
+            }
+
+            if (!links) {
+                await context.answerGuestQuery(
+                    InlineQueryResult.article(
+                        '1',
+                        '🔴 Please insert the link',
+                        InputMessageContent.text('😔 The link is not supported or has been entered incorrectly')
+                    )
+                );
+                return;
             }
 
             message = await context.answerGuestQuery(
@@ -40,7 +43,7 @@ export const guestMessage = new Composer({ name: 'guestMessage' })
                 )
             );
 
-            await guestSend(links[0], message.inline_message_id!);
+            await guestSend(links[0], context.from.id, message.inline_message_id!);
         } catch (e) {
             if (message) {
                 const inlineMessageId = message.inline_message_id;
@@ -50,6 +53,6 @@ export const guestMessage = new Composer({ name: 'guestMessage' })
                 }));
             }
 
-            await logError('GuestMessage Error', `Text: ${context.text}\nUserId: ${context.from?.id}\nError: ${String(e)}`);
+            await logError('GuestMessage Error', `Text: ${text}\nUserId: ${context.from?.id}\nError: ${String(e)}`);
         }
     });

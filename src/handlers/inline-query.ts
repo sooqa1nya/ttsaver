@@ -65,7 +65,7 @@ export const inlineQuery = new Composer({ name: 'inlineQuery' })
                 throw new Error('[ChosenInlineResult] Missing inlineMessageId for query: ' + context.query);
             }
 
-            await inlineSend(link, context.inlineMessageId);
+            await inlineSend(link, context.from.id, context.inlineMessageId);
         } catch (e) {
             await logError('ChosenInlineResult Error', `${String(e)}\nUrl: ${context.query}`);
             if (!link || !context.inlineMessageId) return;
@@ -97,7 +97,7 @@ export const inlineQuery = new Composer({ name: 'inlineQuery' })
 
             // Текст без клавиатуры убирает кнопку Retry на время загрузки
             await safe(() => context.editText('⏳ Media download, expect...'));
-            await inlineSend(url, context.inlineMessageId);
+            await inlineSend(url, context.from.id, context.inlineMessageId);
         } catch (e) {
             await logError('CallbackQuery', `Error on retry #${tryCount}: ${String(e)}`);
 

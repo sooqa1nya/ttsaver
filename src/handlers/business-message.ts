@@ -7,10 +7,11 @@ import { logError, safe } from '../tools/log';
 
 export const businessMessages = new Composer({ name: 'businessMessages' })
     .on('business_message', async context => {
-        if (!context.hasText() || !context.hasFrom() || context.hasViaBot())
+        const text = context.text ?? context.caption;
+        if (!text || !context.hasFrom() || context.hasViaBot())
             return;
 
-        const links = searchLinks(context.text);
+        const links = searchLinks(text);
         if (!links)
             return;
 
@@ -21,7 +22,7 @@ export const businessMessages = new Composer({ name: 'businessMessages' })
         let failed = false;
         for (const link of links) {
             try {
-                await messageSend(link, context.chat.id, context.id, context.businessConnectionId);
+                await messageSend(link, context.from.id, context.chat.id, context.id, context.businessConnectionId);
             }
             catch (e) {
                 failed = true;

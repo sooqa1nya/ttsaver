@@ -5,7 +5,8 @@ class Redis {
 
     constructor() {
         this.client = createClient({
-            url: "redis://:redis@redis:6379",
+            url: "redis://redis:6379",
+            password: process.env.REDIS_PASSWORD,
         })
             .on("error", (err) => console.log("Redis Client Error", err))
             .connect();

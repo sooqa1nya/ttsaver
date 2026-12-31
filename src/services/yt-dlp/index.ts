@@ -44,7 +44,11 @@ class Ytdl {
                 format: 'bestvideo+bestaudio/best',
                 mergeOutputFormat: 'mp4',
                 paths: folderPath,
-                output: '%(title).100B.%(ext)s',
+                // У элементов карусели названия могут совпадать, поэтому добавляем номер
+                output: '%(playlist_index&{}-|)s%(title).100B.%(ext)s',
+                // watch?v=...&list=... - только само видео, а из каруселей не больше 50 файлов
+                noPlaylist: true,
+                playlistItems: '1:50',
                 // Итоговый путь после склейки и перемещения
                 print: 'after_move:filepath',
                 noCheckCertificates: true,
@@ -56,16 +60,16 @@ class Ytdl {
                 ...(isCoub ? await this.getCoubFlags(url) : {})
             } as Flags, { timeout: DOWNLOAD_TIMEOUT });
 
-            const filePath = String(output).trim().split('\n').at(-1);
-            if (!filePath) {
+            const filePaths = String(output).trim().split('\n').filter(Boolean);
+            if (!filePaths.length) {
                 throw new Error('No file downloaded (it may exceed max-filesize)');
             }
 
-            return [{
+            return await Promise.all(filePaths.map(async (filePath): Promise<IFile> => ({
                 type: this.getType(filePath),
                 url: await localDownload.toUpload(filePath),
                 remove: folderPath
-            }];
+            })));
         } catch (error) {
             await localDownload.removeFolder(folderPath);
             throw new Error('[Ytdl] ' + error);

@@ -20,8 +20,11 @@ services:
     networks:
       - SaverAndCobalt
 
+  # Необязательный: получает доступ к docker.sock, то есть права root на хосте.
+  # Включается так: docker compose --profile autoupdate up -d
   watchtower:
     image: nickfedor/watchtower:latest
+    profiles: ["autoupdate"]
     restart: unless-stopped
     command: --cleanup --scope cobalt --interval 900 --include-restarting
     volumes:
@@ -46,6 +49,8 @@ services:
     #   context: .
     #   dockerfile: Dockerfile
     container_name: ttsaver
+    init: true
+    stop_grace_period: 100s
     restart: unless-stopped
     env_file:
       - .env
@@ -54,13 +59,14 @@ services:
     depends_on:
       - cobalt-api
       - telegram-bot-api
+      - redis
 
   redis:
     image: redis:8.6.1-alpine
     container_name: redis
     ports:
       - "127.0.0.1:6379:6379"
-    command: redis-server --requirepass redis
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
     volumes:
       - redis-data:/data
     networks:

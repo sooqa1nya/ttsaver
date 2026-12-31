@@ -4,8 +4,9 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "tsc && node dist/index.js"
+    "build": "tsc",
+    "start": "tsc && node dist/index.js",
+    "test": "tsc && node --test test/*.test.js"
   },
   "repository": {
     "type": "git",
@@ -19,16 +20,15 @@
   },
   "homepage": "https://github.com/sooqa1nya/ttsaver#readme",
   "dependencies": {
-    "@gramio/media-cache": "^0.0.4",
     "@tobyg74/tiktok-api-dl": "^1.4.0",
     "axios": "^1.23.0",
     "dotenv": "^18.0.10",
     "gramio": "^0.15.3",
     "redis": "^6.4.0",
-    "typescript": "^7.1.2",
     "youtube-dl-exec": "^3.1.20"
   },
   "devDependencies": {
-    "@types/node": "^26.6.12"
+    "@types/node": "^26.6.12",
+    "typescript": "^7.1.2"
   }
 }

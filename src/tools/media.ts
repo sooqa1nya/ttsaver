@@ -14,6 +14,8 @@ import { payloadGenerate } from './ref-generate';
 const CACHE_TTL = 259200;
 const limit = createLimiter(3);
 const lockByLink = createKeyedLock();
+// У одного пользователя одновременно только одна загрузка, чтобы он не занял все слоты
+const lockByUser = createKeyedLock();
 
 interface ICached {
     type: IFile['type'];
@@ -88,7 +90,7 @@ const toCached = (message: any, fallback: IFile['type']): ICached | null => {
 };
 
 const sendOne = async (file: IFile, options: ISendOptions) => {
-    const message = file.type === 'video' ? await sendVideo({ ...options, video: file.url })
+    const message = file.type === 'video' ? await sendVideo({ ...options, video: file.url, supports_streaming: true })
         : file.type === 'photo' ? await sendPhoto({ ...options, photo: file.url })
             : file.type === 'audio' ? await sendAudio({ ...options, audio: file.url })
                 : await sendAnimation({ ...options, animation: file.url });
@@ -113,7 +115,7 @@ const sendAll = async (files: IFile[], options: ISendOptions, onSent: () => void
         } else {
             const messages = await withRetry(() => sendMediaGroup({
                 ...options,
-                media: group.map(f => f.type === 'video' ? MediaInput.video(f.url)
+                media: group.map(f => f.type === 'video' ? MediaInput.video(f.url, { supports_streaming: true })
                     : f.type === 'audio' ? MediaInput.audio(f.url)
                         : MediaInput.photo(f.url))
             }));
@@ -165,7 +167,7 @@ const tryMethods = async (link: string, send: (files: IFile[], onSent: () => voi
     throw new Error(`All methods failed. Last error: ${String(lastError)}`);
 };
 
-export const deliverToChat = (link: string, options: ISendOptions) => lockByLink(link, async () => {
+export const deliverToChat = (link: string, userId: number, options: ISendOptions) => lockByLink(link, async () => {
     const cached = await readCache(link);
     // В чат нужен весь набор: неполный кэш (из inline) не подходит
     if (cached && cached.items.length === cached.total) {
@@ -178,12 +180,12 @@ export const deliverToChat = (link: string, options: ISendOptions) => lockByLink
         }
     }
 
-    await limit(() => tryMethods(link, async (files, onSent) => {
+    await lockByUser(String(userId), () => limit(() => tryMethods(link, async (files, onSent) => {
         const sent = await sendAll(files, options, onSent);
         const items = sent.filter(item => item !== null);
         // Кэшируем только полный набор
         if (items.length === files.length) await writeCache(link, files.length, items);
-    }));
+    })));
 });
 
 const editInline = async (inlineMessageId: string, link: string, item: ICached, total: number) => {
@@ -196,12 +198,14 @@ const editInline = async (inlineMessageId: string, link: string, item: ICached, 
 
     await editMedia({
         inline_message_id: inlineMessageId,
-        media: { type: item.type === 'gif' ? 'animation' : item.type, media: item.fileId },
+        media: item.type === 'video'
+            ? { type: 'video', media: item.fileId, supports_streaming: true }
+            : { type: item.type === 'gif' ? 'animation' : item.type, media: item.fileId },
         ...(replyMarkup ? { reply_markup: replyMarkup } : {})
     });
 };
 
-export const deliverToInline = (link: string, inlineMessageId: string) => lockByLink(link, async () => {
+export const deliverToInline = (link: string, userId: number, inlineMessageId: string) => lockByLink(link, async () => {
     const cached = await readCache(link);
     if (cached) {
         try {
@@ -212,7 +216,7 @@ export const deliverToInline = (link: string, inlineMessageId: string) => lockBy
         }
     }
 
-    await limit(() => tryMethods(link, async files => {
+    await lockByUser(String(userId), () => limit(() => tryMethods(link, async files => {
         // Чтобы получить file_id, сначала загружаем файл в чат логов
         const item = await withRetry(() => sendOne(files[0], { chat_id: process.env.CHAT_LOG! }));
         if (!item) throw new Error('Telegram returned an unsupported media type');
@@ -220,5 +224,5 @@ export const deliverToInline = (link: string, inlineMessageId: string) => lockBy
         // Для карусели здесь загружен только первый файл: запоминаем его и общее количество
         await writeCache(link, files.length, [item]);
         await editInline(inlineMessageId, link, item, files.length);
-    }));
+    })));
 });

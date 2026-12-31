@@ -3,36 +3,96 @@
 Телеграм-бот для скачивания медиаконтента с популярных сервисов:
 
 - 🎵 **TikTok**
-- 🎬 **YouTube**
+- 🎬 **YouTube** (отдельные видео и Shorts)
 - 📸 **Instagram**
 - 📘 **VK**
 - 🎧 **SoundCloud**
 - 📌 **Pinterest**
 - 🐦 **Twitter (X)**
 - 🎮 **Twitch Clips**
+- 🔁 **Coub**
 
-Поддержка личных сообщений, чатов, инлайн запросов, бизнес сообщений.
+Работает в личных сообщениях, чатах, inline-запросах, бизнес-чатах и guest mode.
 
-## Быстрый старт
-Обязательно для полного функцианала! 
-В настройках бота (BotFather) требуется включить: Inline mode -> Inline Feedback 100%, Business Mode.
+## Что понадобится
 
-1. Клонируем репозиторий и переходим в папку
+- Docker с плагином Docker Compose.
+- Токен бота от [@BotFather](https://t.me/BotFather).
+- `api_id` и `api_hash` с [my.telegram.org](https://my.telegram.org) (для локального Bot API).
+- Чат для логов: добавьте в него бота и разрешите отправлять сообщения и медиа.
+
+В настройках бота в BotFather включите: **Inline Mode**, **Inline Feedback → 100%**, **Business Mode**.
+
+## Установка
+
+1. Создайте папку и скачайте в неё `docker-compose.yml` и пример конфига:
+
 ```bash
-git clone https://github.com/sooqa1nya/ttsaver && cd ttsaver
+mkdir ttsaver && cd ttsaver
+curl -fsSLO https://raw.githubusercontent.com/sooqa1nya/ttsaver/master/docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/sooqa1nya/ttsaver/master/.env.example
 ```
 
-2. Копируем пример конфига
+2. Скопируйте пример в `.env` и заполните его:
+
 ```bash
 cp .env.example .env
-```
-
-3. Открываем файл для редактирования конфига (Оба параметра обязательны, токен бота и чат для логов. Бот должен быть добавлен в чат и получить разрешение на отправку сообщений)
-```bash
 nano .env
 ```
 
-4. Первый запуск экзепляра (выполнять в папке с ботом)
+| Переменная | Что указать |
+|---|---|
+| `BOT_TOKEN` | токен бота |
+| `CHAT_LOG` | ID чата для логов |
+| `TELEGRAM_API_ID` | `api_id` с my.telegram.org |
+| `TELEGRAM_API_HASH` | `api_hash` с my.telegram.org |
+| `TELEGRAM_API_BASE_URL` | оставьте значение из примера |
+| `REDIS_PASSWORD` | придумайте пароль |
+
+3. Скачайте образы и запустите контейнеры:
+
 ```bash
-docker compose build && docker compose up -d && docker compose logs -f
+docker compose pull
+docker compose up -d
+```
+
+4. Проверьте логи:
+
+```bash
+docker compose logs -f ttsaver
+```
+
+## Обновление
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/sooqa1nya/ttsaver/master/docker-compose.yml
+docker compose pull
+docker compose up -d
+```
+
+Команда `curl` заменяет ваш `docker-compose.yml`: если вы его меняли, сохраните копию. Если в `.env.example` появились новые переменные, добавьте их в `.env`.
+
+## Автообновление Cobalt (необязательно)
+
+Watchtower может сам обновлять Cobalt. Он получает доступ к `docker.sock`, то есть фактически права root на сервере, поэтому по умолчанию выключен.
+
+```bash
+docker compose --profile autoupdate up -d
+```
+
+Выключить:
+
+```bash
+docker compose --profile autoupdate rm -sf watchtower
+```
+
+## Разработка
+
+Чтобы собрать образ из своих исходников, клонируйте репозиторий, в `docker-compose.yml` замените строку `image` у `ttsaver` на закомментированный блок `build` и выполните `docker compose up -d --build`.
+
+Тесты:
+
+```bash
+npm ci
+npm test
 ```
